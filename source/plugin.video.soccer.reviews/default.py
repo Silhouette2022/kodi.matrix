@@ -1,10 +1,11 @@
 #!/usr/bin/python
 # -*- coding: utf-8 -*-
 # Writer (c) 2022, Silhouette, E-mail: 
-# Rev. 0.4.2
+# Rev. 0.5.0
 
-import xbmcplugin, xbmcgui, xbmcaddon, xbmcvfs
+import xbmc, xbmcplugin, xbmcgui, xbmcaddon, xbmcvfs
 import urllib.request, urllib.parse, urllib.error
+import http.client
 import os, re, sys, json
 from bs4 import BeautifulSoup
 #from yt_dlp 
@@ -14,6 +15,23 @@ __addon__ = xbmcaddon.Addon(id='plugin.video.soccer.reviews')
 plugin_path = __addon__.getAddonInfo('path')
 plugin_icon = __addon__.getAddonInfo('icon')
 plugin_fanart = __addon__.getAddonInfo('fanart')
+
+sys.path.insert(0, xbmcvfs.translatePath(os.path.join(plugin_path, 'resources', 'lib')))
+from vpn import fetch_via_vpn, VPNError, VPNCleanupError
+
+
+def read_url(request, data=None, save_cookie=False):
+    """Read and close a response without starting a VPN session."""
+    with urllib.request.urlopen(request, data=data, timeout=30) as response:
+        body = response.read()
+        if save_cookie:
+            cookie = response.info().get('Set-Cookie')
+            if cookie:
+                match = re.search('([^=]+=[^=;]+)', cookie)
+                if match:
+                    body += ('<cookie>' + match.group(1) + '</cookie>').encode('utf-8')
+        return body
+
 
 lite_icon = xbmcvfs.translatePath(os.path.join(plugin_path, 'icon2.png'))
 art2_icon = xbmcvfs.translatePath(os.path.join(plugin_path, 'fanart2.png'))
@@ -60,19 +78,7 @@ def get_url(url, data=None, cookie=None, save_cookie=False, referrer=None):
     req.add_header('Accept-Language', 'ru,en;q=0.9')
     if cookie: req.add_header('Cookie', cookie)
     if referrer: req.add_header('Referer', referrer)
-    if data:
-        response = urllib.request.urlopen(req, data, timeout=30)
-    else:
-        response = urllib.request.urlopen(req, timeout=30)
-    link = response.read()
-    if save_cookie:
-        setcookie = response.info().get('Set-Cookie', None)
-        if setcookie:
-            setcookie = re.search('([^=]+=[^=;]+)', setcookie).group(1)
-            link = link + '<cookie>' + setcookie + '</cookie>'
-
-    response.close()
-    return link
+    return read_url(req, data=data, save_cookie=save_cookie)
 
 
 
@@ -125,7 +131,13 @@ def SR_top():
         xbmcplugin.addDirectoryItem(pluginhandle,
                                     sys.argv[0] + '?mode=' + ctMode, item, True)     
         item = xbmcgui.ListItem(ctTitle)
-        
+
+    item = xbmcgui.ListItem('Settings')
+    item.setArt({'thumb': 'DefaultAddonService.png', 'icon': 'DefaultAddonService.png'})
+    item.setProperty('IsPlayable', 'false')
+    xbmcplugin.addDirectoryItem(pluginhandle,
+                                sys.argv[0] + '?mode=settings', item, False)
+
     xbmcplugin.endOfDirectory(pluginhandle)
 
 #    item = xbmcgui.ListItem('SPORT-24TV.ru')
@@ -287,41 +299,88 @@ def GTV_list(url, page):
 
     xbmcplugin.endOfDirectory(pluginhandle)
     
+def gtv_newsids(page):
+    script = str(page).replace('\\n', ' ').replace('\\t', ' ').replace("\\'", "'")
+    return re.findall(r"'newsid': '(.*?)'", script)
+
+
+def gtv_player_links(url, newsid):
+    pdata = {'dp': 'block', 'newsid': str(newsid)}
+    hpost = get_url(gtv_start + '/player/dp.php',
+                    data=urllib.parse.urlencode(pdata).encode(), referrer=url)
+    return re.findall(r'src="(.*?)".*?script:window\.open\((.*?),.*?>(.*?)<', str(hpost))
+
+
 def GTV_show(url, name):
-    dbg_log('-GTV_show:')
-    dbg_log('- url:' + url)
-    dbg_log('- name:' + name)
+    dbg_log('-GTV_show: ' + url)
+    newsid, links = [], []
+    page_opened = False
+    monitor = xbmc.Monitor()
+    request_errors = (VPNError, OSError, ValueError, http.client.HTTPException)
+    try:
+        page = get_url(url)
+        page_opened = bool(page)
+        newsid = gtv_newsids(page)
+    except request_errors as error:
+        xbmc.log('Soccer Reviews: direct page request failed: ' + str(error), xbmc.LOGERROR)
+    xbmc.log('Soccer Reviews: direct newsid count: ' + str(len(newsid)), xbmc.LOGINFO)
 
-    http = get_url(url)
-    if 1:
-        script = str(http).replace('\\n', ' ').replace('\\t', ' ').replace("\\'", "'")
-        dbg_log(str(script))
-        newsid = re.compile("'newsid': '(.*?)'").findall(str(script))
-        dbg_log(str(newsid))
-        if len(newsid) > 0:
-            dbg_log(str(newsid))
-            pdata = { 'dp' : 'block',
-                      'newsid' : str(newsid[0]) }
-            dbg_log(str(pdata))
-            hpost = get_url(gtv_start + '/player/dp.php', data=urllib.parse.urlencode(pdata).encode(), referrer=url)
-            dbg_log(str(hpost))
-            links = re.compile('src="(.*?)".*?script:window\.open\((.*?),.*?>(.*?)<').findall(str(hpost))
-#            .*?jаvascript:window.open\((.*?),.*?>(.*?)<').findall(str(hpost))
-            dbg_log(str(links))
-            i = 1
-            for img, href, title in links:
-                if img[0] == '/':
-                    img = gtv_start + img
-                href = href.replace("\\'", "'")
-                if href[0] == '/':
-                    href = gtv_start + href
-                    
-                title = '[%d] %s'%(i,name)
-                uri = sys.argv[0] + '?mode=gtvplay' + '&url=' + urllib.parse.quote_plus(href) + '&name=' + urllib.parse.quote_plus(name)
-                add_dir(title, uri, img, art2_icon, True)
-                i = i + 1
+    if newsid:
+        try:
+            links = gtv_player_links(url, newsid[0])
+        except request_errors as error:
+            xbmc.log('Soccer Reviews: direct player request failed: ' + str(error), xbmc.LOGERROR)
+    xbmc.log('Soccer Reviews: direct links count: ' + str(len(links)), xbmc.LOGINFO)
+    if not (newsid and links) and __addon__.getSetting('vpn') == 'true' and not monitor.abortRequested():
+        def load_through_vpn():
+            nonlocal page_opened
+            xbmc.log('Soccer Reviews VPN: connected (CONNECTED,SUCCESS).', xbmc.LOGINFO)
+            page_opened = False
+            page = get_url(url)
+            page_opened = bool(page)
+            vpn_newsid = gtv_newsids(page)
+            xbmc.log('Soccer Reviews VPN: newsid count: ' + str(len(vpn_newsid)), xbmc.LOGINFO)
+            if not vpn_newsid:
+                return [], []
+            vpn_links = gtv_player_links(url, vpn_newsid[0])
+            xbmc.log('Soccer Reviews VPN: links count: ' + str(len(vpn_links)), xbmc.LOGINFO)
+            return vpn_newsid, vpn_links
 
+        try:
+            newsid, links = fetch_via_vpn(
+                load_through_vpn,
+                profile_path=xbmcvfs.translatePath(__addon__.getSetting('vpn_profile')),
+                use_sudo=__addon__.getSetting('sudo') == 'true',
+                country=__addon__.getSetting('vpn_country') or 'RO',
+                cancelled=monitor.abortRequested,
+                log=lambda message: xbmc.log('Soccer Reviews VPN: ' + message, xbmc.LOGINFO))
+            xbmc.log('Soccer Reviews VPN: disconnected.', xbmc.LOGINFO)
+        except request_errors as error:
+            newsid, links = [], []
+            xbmc.log('Soccer Reviews VPN: ' + str(error), xbmc.LOGERROR)
+            if monitor.abortRequested() or isinstance(error, VPNCleanupError):
+                raise
+
+    xbmc.log('Soccer Reviews: final newsid count: ' + str(len(newsid)), xbmc.LOGINFO)
+    xbmc.log('Soccer Reviews: final links count: ' + str(len(links)), xbmc.LOGINFO)
+    if not (newsid and links) and not monitor.abortRequested():
+        links = []
+        message = ('Page opened, but no links found.' if page_opened
+                   else 'Page not opened. See Kodi log.')
+        xbmcgui.Dialog().notification('Soccer Reviews', message,
+                                      xbmcgui.NOTIFICATION_WARNING, 5000)
+    # Publish the directory only after the VPN session has disconnected.
+    for i, (img, href, title) in enumerate(links, 1):
+        if img.startswith('/'):
+            img = gtv_start + img
+        href = href.replace("\\'", "'")
+        if href.startswith('/'):
+            href = gtv_start + href
+        title = '[%d] %s' % (i, name)
+        uri = sys.argv[0] + '?mode=gtvplay' + '&url=' + urllib.parse.quote_plus(href) + '&name=' + urllib.parse.quote_plus(name)
+        add_dir(title, uri, img, art2_icon, True)
     xbmcplugin.endOfDirectory(pluginhandle)
+
 
 def GTV_play(url, title, resolve = False):
     url = url.replace('&amp;', '&')
@@ -612,12 +671,7 @@ def get_rutube(url, videoId=None):
         request = urllib.request.Request(url)
         request.add_header('User-agent',
                            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/54.0.2840.71 Safari/537.36')
-        try:
-            response = urllib.request.urlopen(request)
-            resp = response.read()
-        except:
-            pass
-
+        resp = read_url(request)
         jsonDict = json.loads(resp)
         link = urllib.parse.quote_plus(jsonDict['video_balancer']['m3u8'])
 
@@ -640,8 +694,7 @@ def get_rutube1(url):
         request = urllib.request.Request(url)
         request.add_header('User-agent',
                            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/54.0.2840.71 Safari/537.36')
-        response = urllib.request.urlopen(request)
-        resp = response.read()
+        resp = read_url(request)
         jsonDict = json.loads(resp)
         link = urllib.parse.quote_plus(jsonDict['video_balancer']['m3u8'])
         return link
@@ -712,8 +765,7 @@ def get_YTD(url):
 def touch(url):
     req = urllib.request.Request(url)
     try:
-        res = urllib.request.urlopen(req)
-        res.close()
+        read_url(req)
         return True
     except:
         return False
@@ -884,6 +936,8 @@ else: res = False
 
 if mode == '':
     SR_top()
+elif mode == 'settings':
+    __addon__.openSettings()
 elif mode == 'gtvtop':
     GTV_top()
 elif mode == 'gtvlist':

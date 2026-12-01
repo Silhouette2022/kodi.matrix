@@ -1,0 +1,8 @@
+<settings>
+    <setting id="vpn" type="bool" label="Use OpenVPN" default="false" />
+    <setting id="sudo" type="bool" label="Use sudo" default="false" enable="eq(-1,true)" />
+    <setting id="vpn_country" type="text" label="VPN country code" default="RO" visible="false" />
+    <setting id="vpn_country_name" type="text" label="Selected VPN country" default="Romania" enable="false" />
+    <setting id="vpn_choose_country" type="action" label="Choose VPN country (live VPN Gate list)" action="RunScript($CWD/select_country.py)" option="close" enable="eq(-4,true)" />
+    <setting id="vpn_profile" type="file" label="OpenVPN profile (optional; overrides VPN Gate country)" default="" mask=".ovpn" enable="eq(-5,true)" />
+</settings>
