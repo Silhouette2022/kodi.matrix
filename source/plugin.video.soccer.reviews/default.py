@@ -1,7 +1,7 @@
 #!/usr/bin/python
 # -*- coding: utf-8 -*-
 # Writer (c) 2022, Silhouette, E-mail: 
-# Rev. 0.5.1
+# Rev. 0.5.2
 
 import xbmc, xbmcplugin, xbmcgui, xbmcaddon, xbmcvfs
 import urllib.request, urllib.parse, urllib.error
@@ -17,7 +17,7 @@ plugin_icon = __addon__.getAddonInfo('icon')
 plugin_fanart = __addon__.getAddonInfo('fanart')
 
 sys.path.insert(0, xbmcvfs.translatePath(os.path.join(plugin_path, 'resources', 'lib')))
-from vpn import fetch_via_vpn, VPNError, VPNCleanupError
+from vpn import fetch_via_vpn, VPNError, VPNCleanupError, VPNNoServersError
 
 
 def read_url(request, data=None, save_cookie=False):
@@ -315,6 +315,7 @@ def GTV_show(url, name):
     dbg_log('-GTV_show: ' + url)
     newsid, links = [], []
     page_opened = False
+    vpn_notice = None
     monitor = xbmc.Monitor()
     request_errors = (VPNError, OSError, ValueError, http.client.HTTPException)
     try:
@@ -360,14 +361,17 @@ def GTV_show(url, name):
             xbmc.log('Soccer Reviews VPN: ' + str(error), xbmc.LOGERROR)
             if monitor.abortRequested() or isinstance(error, VPNCleanupError):
                 raise
+            if isinstance(error, VPNNoServersError):
+                vpn_notice = 'No OpenVPN servers for {}. Choose another country in settings.'.format(error.country)
 
     xbmc.log('Soccer Reviews: final newsid count: ' + str(len(newsid)), xbmc.LOGINFO)
     xbmc.log('Soccer Reviews: final links count: ' + str(len(links)), xbmc.LOGINFO)
     if not (newsid and links) and not monitor.abortRequested():
         links = []
-        message = ('Page opened, but no links found.' if page_opened
-                   else 'Page not opened. See Kodi log.')
-        xbmcgui.Dialog().notification('Soccer Reviews', message,
+        message = vpn_notice or ('Page opened, but no links found.' if page_opened
+                                 else 'Page not opened. See Kodi log.')
+        title = 'Soccer Reviews: OpenVPN' if vpn_notice else 'Soccer Reviews'
+        xbmcgui.Dialog().notification(title, message,
                                       xbmcgui.NOTIFICATION_WARNING, 5000)
     # Publish the directory only after the VPN session has disconnected.
     for i, (img, href, title) in enumerate(links, 1):

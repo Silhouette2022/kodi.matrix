@@ -21,6 +21,12 @@ class VPNCleanupError(VPNError):
     """The owned VPN could not be stopped; direct fallback is unsafe."""
 
 
+class VPNNoServersError(VPNError):
+    def __init__(self, country):
+        self.country = country
+        super().__init__('VPN Gate has no OpenVPN server for {}. Choose another VPN country in settings.'.format(country))
+
+
 def profile_for_log(profile):
     """Show configuration without copying private keys or credentials to logs."""
     text = profile.decode('utf-8-sig', errors='replace')
@@ -74,7 +80,7 @@ def country_profiles(country):
                if row['CountryShort'].upper() == country]
     matches.sort(key=lambda row: int(row.get('Score') or 0), reverse=True)
     if not matches:
-        raise VPNError('VPN Gate has no OpenVPN server for {}. Choose another VPN country in settings.'.format(country))
+        raise VPNNoServersError(country)
     return [base64.b64decode(row['OpenVPN_ConfigData_Base64'], validate=True)
             for row in matches]
 

@@ -193,7 +193,7 @@ class VPNTests(unittest.TestCase):
             b'*vpn_servers\n#HostName,CountryShort,OpenVPN_ConfigData_Base64\nx,RU,eA==\n'))
         response.__exit__ = Mock(return_value=False)
         with patch.object(vpn.urllib.request, 'urlopen', return_value=response):
-            with self.assertRaisesRegex(vpn.VPNError, 'no OpenVPN server for RO'):
+            with self.assertRaisesRegex(vpn.VPNNoServersError, 'no OpenVPN server for RO'):
                 vpn.country_profiles('RO')
 
     def test_fetch_uses_selected_country(self):
@@ -245,6 +245,7 @@ class LoaderTests(unittest.TestCase):
                          xbmcvfs=Mock(translatePath=lambda path: path),
                          xbmc=Mock(), xbmcgui=Mock(), VPNError=vpn.VPNError,
                          VPNCleanupError=vpn.VPNCleanupError,
+                         VPNNoServersError=vpn.VPNNoServersError,
                          re=re, json=json, dbg_log=Mock(), pluginhandle=1,
                          gtv_start='https://test', gtv_hl_pg='https://test/obzors/page/',
                          sys=Mock(argv=['plugin://soccer']), art2_icon='fanart.png', add_dir=Mock(),
@@ -335,6 +336,19 @@ class LoaderTests(unittest.TestCase):
         self.assertEqual(namespace['xbmcgui'].Dialog.return_value.notification.call_args.args[1],
                          'Page opened, but no links found.')
         namespace['xbmc'].log.assert_any_call('Soccer Reviews: final newsid count: 0', namespace['xbmc'].LOGINFO)
+        namespace['xbmcplugin'].endOfDirectory.assert_called_once_with(1)
+
+    def test_unavailable_country_has_specific_notification(self):
+        namespace = self.loader('true')
+        namespace['get_url'].return_value = b'no newsid'
+        namespace['fetch_via_vpn'].side_effect = vpn.VPNNoServersError('VE')
+        namespace['GTV_show']('https://test/match', 'Match')
+        notification = namespace['xbmcgui'].Dialog.return_value.notification
+        notification.assert_called_once()
+        self.assertEqual(notification.call_args.args[:2],
+                         ('Soccer Reviews: OpenVPN',
+                          'No OpenVPN servers for VE. Choose another country in settings.'))
+        namespace['add_dir'].assert_not_called()
         namespace['xbmcplugin'].endOfDirectory.assert_called_once_with(1)
 
     def test_empty_vpn_response_notifies_and_keeps_zero_newsid(self):
